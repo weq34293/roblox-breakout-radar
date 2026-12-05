@@ -1,4 +1,4 @@
-# Method: Undervisited Radar (Roblox breakout ranking)
+# Method: Undervisited Radar v2 (Roblox breakout ranking)
 
 ## What the data showed (12 practice snapshots + reference outcomes)
 
@@ -48,13 +48,50 @@ Measured: for games aged 8–30, corr(slope, log future-daily/level) is
 +0.81…+0.86 and the slope coefficient is +9…+12 — the future really does
 compound the observed slope. For age 1–3 the slope is noise (corr +0.26).
 
-### 4. Launches have a sweet spot
+### 4. NEW in v2 — the spent-spike filter (last day vs the 14-day peak)
+Section 3's slope hides one shape: a game that is flat, spikes once, then
+**decays every day after the spike** (e.g. 140/day for 7 days, then 6,279,
+3,925, 2,799, 1,699, 1,160, 952, 734). Replacing the max day with the
+median erases both the spike and the decay, so the log-slope comes out
+strongly positive (+0.24) and the game takes a top slot — but it is
+already falling and never breaks out. The tell is the last day against
+the peak: for these games last/peak is 0.1–0.2, while for a true grower
+the last day is at or near the peak (0.8–1.0), because it is still rising.
+
+Measured over all 12 practice weeks (eligible games, age ≤ 70):
+
+| last day / 14-day peak | games | breakouts | breakout rate |
+|---|---|---|---|
+| 0.00–0.20 | 77 | 0 | 0.000 |
+| 0.20–0.35 | 152 | 0 | 0.000 |
+| 0.35–0.50 | 161 | 0 | 0.000 |
+| 0.50–0.70 | 292 | 5 | 0.017 |
+| 0.70–0.90 | 327 | 15 | 0.046 |
+| 0.90–1.00 | 502 | 48 | 0.096 |
+
+**390 eligible games fell below half their peak and zero of them broke
+out.** Rule (v2): exclude any game whose last day is under 45% of its
+14-day peak (`spike_min_ratio: 0.45` in weights.json). The 0.45 cutoff
+sits inside the zero-breakout zone with a 0.05 margin below the observed
+boundary at 0.50. This is a hard filter, not a feature: the signal is
+one-sided (a spent spike cannot break out), so no probability model is
+needed. It is the change that fixed the viral week p07 (0.28 → 0.62):
+p07's top-ranked games were exactly these decaying spikes.
+
+### 5. Launches have a sweet spot
 New launches (age ≤ 7) break out at 13.6% when their level is 700–1,500,
 but 0 of 29 launches with level > 1,500 broke out (launch spike already
 spent), and only 1.7% below 300. Favorites ratio and session length matter
 for launches: fav ≥ 0.07 → 11.1% vs 3.6%; session ≥ 15 min → 9.6% vs 2.9%.
 
-### 5. The predictor
+For a 1–2 day old game the robust level is 1 by construction (the last 7
+days are mostly zeros, so the median of the last 7 minus the max is 0):
+the launch day alone is not a level. The young regression therefore works
+on launch shape (slope, favorites, session) rather than on launch volume,
+which is why its log-level coefficient is negative (−2.62): among launches,
+a bigger measured level means the launch spike is already spent.
+
+### 6. The predictor
 Per age group (young ≤ 7, mid 8–30, old 31–70) a linear regression predicts
 `log(future daily visits / level)` from: log level, slope, slope (last 7d),
 favorites ratio (capped 0.12), session minutes (capped 30), platform ratio,
@@ -62,7 +99,17 @@ log spike ratio, and rise (log level / first-week level). Residual σ per
 group converts the prediction into P(visits + 30-day future ≥ 100,000)
 via a normal CDF. R² of the log-future regression is 0.735.
 
-### 6. How many to list (the score punishes extra picks)
+**v2 weights.** Mid and old keep the validated v1 weights: refitting them
+by plain OLS on the same features does not reproduce v1's fit (mid
+intercept +0.77 vs −0.01, old σ 0.60 vs 0.82) and scores worse in place
+(6.53 leave-one-case-out vs 7.74), so the v1 values are kept as the
+better-validated estimate. The young group is refit by OLS on the same
+features (β: log-level −2.62, slope +0.13, slope7 +0.13, fav +0.13,
+session +0.27, platform +0.21, log-spike +0.01, rise 0.00, intercept
++3.62; σ 1.11; n 384) — it reproduces v1's young picks on all 12 weeks
+while making weights.json a genuine v2 artifact.
+
+### 7. How many to list (the score punishes extra picks)
 Score weights are 1/log2(rank+1); the denominator covers
 max(#picks, #breakouts) ranks. In a quiet week (2 breakouts) listing 10
 caps the score at ~0.36 even with both picks right. So the list length
@@ -83,10 +130,17 @@ them; they are accepted as misses.)
 | v4+launch cap | young launches with level > 1,800 get P = 0 | 7.56 | 10 — no gain, rolled back |
 | v4+max-age 65 | age cap 70 → 65 | 7.56 | 10 — no gain, rolled back |
 | v4+viral cap 8 | viral list cap 10 → 8 | 7.37 | 9 — regression, rolled back |
+| v2a | young level = mean of nonzero days (fix the level=1 defect) | 7.09–7.70 | 8–10 — never clearly better than v1; young picks displaced growers in quiet weeks (p01, p02), rolled back |
+| v2b | sleeper boost for flat old games (fav/session/age/visits) | 7.41 → 6.31 as the boost grew | regression, rolled back |
+| v2c | young P shrink 0.4–1.0 / young cap 1 / young p_min 0.3 | 7.66–7.78 | 9–10 — tied v1 at best, rolled back |
+| **v2d (this version)** | **spent-spike filter (last/peak < 0.45 → exclude) + young OLS refit** | **8.10** | **11** |
 
-Final: v4. LOOCV per-case scores: p01 0.47, p02 0.53, p03 0.77, p04 0.47,
-p05 0.51, p06 0.26, p07 0.31, p08 0.80, p09 0.45, p10–p12 1.00.
-The two misses (p06, p07) are weeks where most breakouts are sleepers or
-1-day launches the snapshot cannot show. Reference comparison: the oracle
+Final: v2d. Per-case scores of the shipped weights on the 12 practice
+weeks: p01 0.47, p02 0.53, p03 0.77, p04 0.49, p05 0.55, p06 0.29,
+p07 0.62, p08 0.80, p09 0.59, p10–p12 1.00 (total 8.10; the
+leave-one-case-out estimate with the young group refit per fold is 8.18).
+grade-local (kit, bar 0.4): 92/100, vs v1's 84. The only failing week
+left is p06 (0.29), where the breakouts are 1-day launches and flat
+sleepers the snapshot cannot show. Reference comparison: the oracle
 ranking (by true future visits) scores 1.0 everywhere by construction;
-v4's ranking puts 9 of 12 cases' top picks inside the true breakouts.
+v2's ranking puts 11 of 12 cases' top picks inside the true breakouts.

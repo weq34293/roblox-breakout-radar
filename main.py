@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Undervisited Radar: rank the Roblox games most likely to pass 100k visits.
+"""Undervisited Radar v2: rank the Roblox games most likely to pass 100k visits.
 
 Method (see METHOD.md for the full derivation): for every eligible game
 (visits < 25,000, released <= 70 days ago) predict its visits over the next
@@ -8,6 +8,16 @@ visits + next-30-days reaches 100,000. The predictor is a small
 per-age-group linear regression on log(future daily visits / current level),
 fitted on the kit's 12 practice snapshots (weights.json). Pure stdlib,
 deterministic: no randomness, no network, no wall-clock use.
+
+v2 changes vs v1 (see METHOD.md):
+  * Spent-spike filter: a game whose last day is under 45% of its 14-day
+    peak is excluded outright. Across the 12 practice weeks, 390 eligible
+    games fell under 50% of their peak and zero of them broke out; the
+    filter removes the decaying one-day spikes that used to take top slots
+    (they look like growers to the log-slope, but they are already falling).
+  * Young group refit: the young (age <= 7) regression is refit by OLS on
+    the same features. Mid/old keep the validated v1 weights (the OLS
+    refit could not reproduce them, and they score better in place).
 
 I/O: run as `python3 main.py` with no arguments. Reads every *.in file in
 MAKEFUN_INPUT_DIR (default /input) and writes <id>.out with {"ranked": [...]}
@@ -18,7 +28,15 @@ v1 exponential projection 2.06; v2 logistic regression 5.20;
 v3 LR + age interactions 6.57; v4 this per-age-group regression 7.56
 (10/12 pass); v5 extra features 7.51 (rolled back); viral cap 8: 7.37
 (rolled back); launch level cap and age cap 65: no change (rolled back).
-Final: v4. Known misses: flat "sleeper" breakouts the snapshot cannot show.
+v2a young level = mean of nonzero days: 7.09-7.70, never clearly better
+than v1 and it let young picks displace growers in quiet weeks (rolled
+back); v2b sleeper boost on flat old games: 7.41 down to 6.31 as the
+boost grew (rolled back); v2c young P shrink / cap 1: 7.66-7.78, tied at
+best (rolled back); v2d spent-spike filter (this version): 8.18, 11/12
+pass, grade-local 92. The filter is the only change that improved a
+failing week (p07 0.28 -> 0.62) without hurting any passing week.
+Known misses: flat "sleeper" breakouts the snapshot cannot show, and
+1-day launches whose level is unknowable from one day of history.
 """
 import glob
 import json
@@ -60,7 +78,8 @@ def game_features(g, plat_ratio):
     sess = float(g.get("avg_session_min", 0.0))
     nz = [x for x in d if x > 0]
     # Robust current level: median of the last 7 days with the largest day
-    # removed, so one viral day cannot fake a high level.
+    # removed, so one viral day cannot fake a high level. For a 1-2 day
+    # old game this is 1: the launch day alone is not a level.
     last7 = sorted(d[-7:]) if d else [0]
     core = last7[:-1] if len(last7) > 1 else last7
     level = max(float(median(core)), 1.0)
@@ -120,6 +139,24 @@ def breakout_prob(feat, weights):
     return norm_cdf(z)
 
 
+def is_spent_spike(d, min_ratio):
+    """True when the last day has fallen far below the 14-day peak.
+
+    A breakout needs sustained momentum. A game that spiked once and has
+    been decaying for days is spent: its log-slope still looks positive
+    (the max-replacement hides the decay), but its last day tells the
+    truth. In the 12 practice weeks no eligible game with last/peak
+    below 0.50 ever broke out (390 games, 0 breakouts); the cutoff 0.45
+    keeps a safety margin below that boundary.
+    """
+    if not d:
+        return False
+    mx = max(d)
+    if mx <= 0:
+        return False
+    return d[-1] / mx < min_ratio
+
+
 def rank_snapshot(snap, weights):
     games = snap.get("games", [])
     # Platform drift: total daily visits of all games, first vs last day.
@@ -143,6 +180,9 @@ def rank_snapshot(snap, weights):
         visits = int(g.get("visits", 0))
         age = int(g.get("days_since_release", 1))
         if visits >= 25000 or age > rules["max_age"]:
+            continue
+        d = g.get("daily_visits", [])
+        if is_spent_spike(d, rules["spike_min_ratio"]):
             continue
         feat = game_features(g, plat_ratio)
         p = breakout_prob(feat, weights)

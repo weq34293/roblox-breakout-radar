@@ -12,6 +12,13 @@ deterministic: no randomness, no network, no wall-clock use.
 I/O: run as `python3 main.py` with no arguments. Reads every *.in file in
 MAKEFUN_INPUT_DIR (default /input) and writes <id>.out with {"ranked": [...]}
 to MAKEFUN_OUTPUT_DIR (default /output). Also accepts .in paths on argv.
+
+Darwin log (leave-one-case-out total on the 12 practice weeks, bar 0.4):
+v1 exponential projection 2.06; v2 logistic regression 5.20;
+v3 LR + age interactions 6.57; v4 this per-age-group regression 7.56
+(10/12 pass); v5 extra features 7.51 (rolled back); viral cap 8: 7.37
+(rolled back); launch level cap and age cap 65: no change (rolled back).
+Final: v4. Known misses: flat "sleeper" breakouts the snapshot cannot show.
 """
 import glob
 import json
